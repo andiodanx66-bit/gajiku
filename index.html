@@ -306,7 +306,7 @@ input[type=text],input[type=date]{width:100%;padding:10px;border-radius:8px;bord
 <label class="chk"><input type="checkbox" id="ha"> Hadir (absen)</label>
 <label class="chk"><input type="checkbox" id="na"> Tidak masuk</label>
 <div class="chips hid" id="lvr"><button class="chip" data-t="sakit">Sakit</button><button class="chip" data-t="izin">Izin</button><button class="chip" data-t="cuti">Cuti</button><button class="chip" data-t="alpa">Alpa</button></div>
-<div class="t2" id="tblock"><div><label>Jam masuk</label><button class="tb" id="ti"></button></div><div><label>Jam pulang</label><button class="tb" id="to"></button></div></div>
+<div class="t2" id="tblock"><div><label>Jam masuk</label><input type="text" class="tb" id="ti" inputmode="text" maxlength="5"></div><div><label>Jam pulang</label><input type="text" class="tb" id="to" inputmode="text" maxlength="5"></div></div>
 <label class="chk"><input type="checkbox" id="pday"> 💰 Tanggal gajian</label>
 <div id="inf"></div>
 <div id="ds-nom" class="hid"></div>
@@ -460,7 +460,6 @@ if(!s)setTheme(e.matches?'light':'dark');
 });
 const LB={sakit:'Sakit',izin:'Izin',cuti:'Cuti',alpa:'Alpa'};
 const rp=n=>'Rp '+Math.round(n).toLocaleString('id-ID');
-const rpd=n=>'Rp '+n.toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});// tanpa pembulatan
 const rn=n=>Math.round(n).toLocaleString('id-ID');// angka uang tanpa prefix "Rp" (untuk cell kalender)
 const key=(y,m,d)=>`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 let cur=new Date();cur.setDate(1);
@@ -520,7 +519,7 @@ function render(){
 
 /* waktu */
 const T={ti:'',to:'',sin:'',sout:''};
-const setT=(id,v)=>{T[id]=v||'';$(id).textContent=v||'--:--'};
+const setT=(id,v)=>{v=v||'';T[id]=v;const e=$(id);if(e.tagName==='INPUT')e.value=v;else e.textContent=v||'--:--'};
 const mn=t=>{const[a,b]=t.split(':');return +a*60+ +b};
 /* jam kerja non-lembur & lembur suatu hari (null jika tidak ada jam masuk/pulang) */
 function dayHrs(y,m,d){
@@ -530,7 +529,7 @@ function dayHrs(y,m,d){
   if(!(b>a))return null;
   const day=new Date(y,m,d).getDay();
   const[bs1,be1]=S.brk[day]||S.brk[1],bs=mn(bs1),be=mn(be1);
-  const jk=Math.max(0,(b-a-Math.max(0,Math.min(b,be)-Math.max(a,bs)))/60);
+  const jk=+(Math.max(0,(b-a-Math.max(0,Math.min(b,be)-Math.max(a,bs)))/60)).toFixed(2);
   // istirahat lembur dikurangi dari durasi setelah jam kerja normal
   const[ob1,ob2]=S.brkOt[day]||['',''];
   let otBrk=0;
@@ -538,8 +537,8 @@ function dayHrs(y,m,d){
   // keterlambatan mengurangi jatah jam kerja non-lembur, BUKAN jatah lembur
   const late=S.dIn?Math.max(0,a-mn(S.dIn)):0;
   const quota=Math.max(0,S.hours-late/60);
-  const lem=Math.max(0,jk-quota-otBrk);
-  const net=Math.max(0,jk-lem-otBrk); // non-lembur (tanpa istirahat lembur)
+  const lem=+Math.max(0,jk-quota-otBrk).toFixed(2);
+  const net=Math.max(0,+(jk-lem-otBrk).toFixed(2)); // non-lembur (tanpa istirahat lembur)
   return{net,lem};
 }
 function wk(){
@@ -597,7 +596,32 @@ let tid=null;
 function mark(id,v,scroll){const c=$(id);c.querySelectorAll('div').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
   const el=c.querySelector('.on');if(el&&scroll)c.scrollTop=el.offsetTop-c.clientHeight/2+el.offsetHeight/2}
 function pick(id){tid=id;const[h,m]=(T[id]||'08:00').split(':');$('tp').showModal();mark('ch',h,true);mark('cm',m,true)}
-['ti','to','sin','sout'].forEach(id=>$(id).onclick=()=>pick(id));
+['sin','sout'].forEach(id=>$(id).onclick=()=>pick(id));
+/* ketik jam masuk / pulang lewat keyboard; klik sekali tampil 00:00 & siap ketik, klik lagi buka picker */
+['ti','to'].forEach(id=>{
+  const el=$(id);
+  el.addEventListener('input',()=>{
+    let v=el.value.replace(/\D/g,'');
+    if(v.length>2)v=v.slice(0,2)+':'+v.slice(2,4);
+    if(v!==el.value)el.value=v;
+    setT(id,v);
+    el.dataset.pick='1'; // telah ditampilkan/diisi, klik berikutnya buka picker
+    if(sel){S.tm[sel]=[T.ti,T.to];}
+    onT();
+  });
+  el.onclick=()=>{
+    if(el.dataset.pick==='1'){
+      el.dataset.pick='0';
+      pick(id); // buka picker
+    } else {
+      el.dataset.pick='1';
+      if(!el.value)el.value='00:00'; // tampilkan default agar terlihat sebelum diketik
+      el.focus();
+      el.select(); // highlight semua teks agar mengetik langsung mereplace
+    }
+  };
+});
+
 const afterT=()=>{$('tp').close();if(tid==='ti'||tid==='to')onT()};
 $('tcl').onclick=()=>$('tp').close();
 $('tclr').onclick=()=>{setT(tid,'');afterT()};
@@ -618,8 +642,8 @@ $('cal').onclick=e=>{const b=e.target.closest('.d[data-d]');if(!b)return;
   const[yy,mm,dd]=sel.split('-').map(Number),lv=S.lv[sel];
   $('dt').textContent=new Date(sel+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long'});
   $('ha').checked=!!S.att[sel];lvSel=lv||null;$('na').checked=!!lv;$('pday').checked=!!S.paydayMap[sel];
-  const tm=S.tm[sel]||['','']; // tidak default-isi jam pulang → input bertahap (masuk pagi, pulang sore)
-  setT('ti',tm[0]);setT('to',tm[1]);onT();
+  const tm=S.tm[sel]||['',''];
+  setT('ti',tm[0]||'00:00');setT('to',tm[1]||'00:00');onT();
   showLv();$('dl').textContent='Hapus data';dlc=false;$('ds').showModal()};
 $('ha').onchange=()=>{if($('ha').checked){$('na').checked=false;lvSel=null;showLv();if(!T.ti)setT('ti',S.dIn);onT()}
   else{setT('ti','');setT('to','');$('inf').textContent='';$('ds-nom').classList.add('hid')}};
@@ -649,9 +673,6 @@ $('dl').onclick=()=>{
 /* modal detail */
 let xAoa=null,xFile='',xPerSum=false,xTblEnd=0; // data untuk export excel
 let dCur=null; // bulan yg sedang dibuka di modal detail (untuk geser kiri/kanan)
-/* gaji per hari / per jam / otHour berdasarkan jumlah hari kerja dari bulan (yy,mm) masing-masing — cache */
-const mrCache={};
-function mr(yy,mm){const kk2=yy+'-'+(mm+1);if(!mrCache[kk2]){const n=new Date(yy,mm+1,0).getDate();let wd=0;for(let d=1;d<=n;d++){if(!isOff(yy,mm,d))wd++;}const perDay=wd?S.salary/wd:0;const perHour=perDay/S.hours;const otHour=perHour*S.mult;mrCache[kk2]={wd,perDay,perHour,otHour};}return mrCache[kk2];}
 function openDetail(){
   const dt=dCur,c=calc(dt);
   const y=c.y,m=c.m;
@@ -660,36 +681,9 @@ function openDetail(){
   $('dtl-info').innerHTML=`<span>Gaji pokok <b style="color:var(--tx)">${rp(S.salary)}</b></span><span>Per jam <b style="color:var(--tx)">${rp(c.perHour)}</b></span><span>Total hari kerja <b style="color:var(--tx)">${c.wd} hari</b></span>`;
   const DN2=['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
   const expRows=[];
-  let rows='',totalKerja=0,totalLembur=0,totalNominal=0,totalGaji=0,totalOt=0,runTotal=0;
+  let rows='',totalKerja=0,totalLembur=0,totalNominal=0,runTotal=0,totalGaji=0,totalOt=0;
   /* tanggal H-1 (sehari sebelum tiap gajian) → penanda baris puncak periode di tabel */
   const markSet=new Set(Object.keys(S.paydayMap||{}).map(pk=>{const[py,pm,pdd]=pk.split('-').map(Number);const p=new Date(py,pm-1,pdd-1);return key(p.getFullYear(),p.getMonth(),p.getDate());}));
-  /* ── hitung periode gajian yg berakhir di bulan tampilan ── */
-  const pays=Object.keys(S.paydayMap||{}).map(pk=>{const q=pk.split('-').map(Number);return new Date(q[0],q[1]-1,q[2]);}).sort((a,b)=>a-b);
-  const mFirst=new Date(y,m,1),mLast=new Date(y,m,c.n);
-  const periods=[];
-  for(let i=0;i<pays.length;i++){
-    const st=pays[i],nx=pays[i+1];
-    if(nx){
-      const en=new Date(nx.getFullYear(),nx.getMonth(),nx.getDate()-1);
-      if(en>=mFirst&&en<=mLast)periods.push({st,en});
-    }else if(st<=mLast){
-      periods.push({st,en:new Date(mLast)});
-    }
-  }
-  /* cumulative total per hari dalam periode (termasuk sisa bulan lalu) */
-  const cumMap={};
-  periods.forEach(p=>{
-    let rt=0;
-    for(let t=new Date(p.st.getFullYear(),p.st.getMonth(),p.st.getDate());t.getTime()<=p.en.getTime();t.setDate(t.getDate()+1)){
-      const kk=key(t.getFullYear(),t.getMonth(),t.getDate());
-      let nominal=0;
-      if(S.att[kk]){const H=dayHrs(t.getFullYear(),t.getMonth(),t.getDate());const R=mr(t.getFullYear(),t.getMonth());const otPay=(+S.ot[kk]||0)*R.otHour;nominal=(H?Math.min(H.net,S.hours):S.hours)*R.perHour+otPay;}
-      else if(S.lv[kk]&&S.paid[S.lv[kk]])nominal=mr(t.getFullYear(),t.getMonth()).perDay;
-      rt+=nominal;
-      if(t.getTime()>=mFirst.getTime()&&t.getTime()<=mLast.getTime())cumMap[kk]=rt;
-    }
-  });
-  const perSum=periods.length>0;
   for(let d=1;d<=c.n;d++){
     const k=key(y,m,d),off=isOff(y,m,d),dt=new Date(y,m,d),isPay=!!S.paydayMap[k],isMark=markSet.has(k);
     const hari=DN2[dt.getDay()];
@@ -713,10 +707,8 @@ function openDetail(){
     const kNet=H?H.net:0,jamLembur=H?H.lem:0;
     // gaji hari ini = jam efektif × tarif jam (keterlambatan tidak dibayar penuh) + lembur
     if(S.att[k])nominal=(H?Math.min(kNet,S.hours):S.hours)*c.perHour+otPay;
-    totalKerja+=kNet;totalLembur+=jamLembur;totalNominal+=nominal;
-    let cumulative;
-    if(perSum&&cumMap[k]!==undefined){cumulative=cumMap[k];}
-    else{if(isPay)runTotal=0;runTotal+=nominal;cumulative=runTotal;}
+    if(isPay)runTotal=0; // total kumulatif di-reset tepat di tanggal gajian (awal periode baru)
+    totalKerja+=kNet;totalLembur+=jamLembur;totalNominal+=nominal;runTotal+=nominal;
     totalGaji+=nominal-otPay;totalOt+=otPay;
     rows+=`<tr${isMark?' class="pay"':''}>
       <td${isMark?' style="font-weight:700"':''}>${String(d).padStart(2,'0')} ${hari}</td>
@@ -727,12 +719,12 @@ function openDetail(){
       <td class="ct">${jamLembur?+jamLembur.toFixed(1)+'j':'-'}</td>
       <td class="rp">${nominal?rp(nominal-otPay):'-'}</td>
       <td class="rp">${otPay?rp(otPay):'-'}</td>
-      <td class="rp" style="color:var(--ok)">${nominal&&S.att[k]?rpd(cumulative):'-'}</td>
+      <td class="rp" style="color:var(--ok)">${nominal&&S.att[k]?rp(runTotal):'-'}</td>
     </tr>`;
     expRows.push([`${String(d).padStart(2,'0')} ${hari}`,status,masuk,pulang,
       kNet?+kNet.toFixed(2):'',jamLembur?+jamLembur.toFixed(2):'',
       nominal?Math.round(nominal-otPay):'',otPay?Math.round(otPay):'',
-      nominal&&S.att[k]?+cumulative.toFixed(2):'']);
+      nominal&&S.att[k]?Math.round(runTotal):'']);
   }
   $('dtl-body').innerHTML=rows;
   /* ── Ringkasan per gajian (lintas bulan) ──
@@ -742,10 +734,9 @@ function openDetail(){
   const dayStat=(yy,mm,dd)=>{
     const kk=key(yy,mm,dd),HH=S.att[kk]?dayHrs(yy,mm,dd):null;
     const kerja=HH?HH.net:0,lembur=HH?HH.lem:0;
-    const R=mr(yy,mm);
     let otPay=0,gaji=0;
-    if(S.att[kk]){otPay=(+S.ot[kk]||0)*R.otHour;gaji=(HH?Math.min(kerja,S.hours):S.hours)*R.perHour;}
-    else if(S.lv[kk]&&S.paid[S.lv[kk]])gaji=R.perDay;
+    if(S.att[kk]){otPay=(+S.ot[kk]||0)*c.otHour;gaji=(HH?Math.min(kerja,S.hours):S.hours)*c.perHour;}
+    else if(S.lv[kk]&&S.paid[S.lv[kk]])gaji=c.perDay;
     return{kerja,lembur,gaji,ot:otPay};
   };
   const sumRange=(a,b)=>{
@@ -756,6 +747,18 @@ function openDetail(){
     }
     return r;
   };
+  const pays=Object.keys(S.paydayMap||{}).map(pk=>{const q=pk.split('-').map(Number);return new Date(q[0],q[1]-1,q[2]);}).sort((a,b)=>a-b);
+  const mFirst=new Date(y,m,1),mLast=new Date(y,m,c.n);
+  const periods=[];
+  for(let i=0;i<pays.length;i++){
+    const st=pays[i],nx=pays[i+1];
+    if(nx){ // periode tertutup: berakhir sehari sebelum gajian berikutnya
+      const en=new Date(nx.getFullYear(),nx.getMonth(),nx.getDate()-1);
+      if(en>=mFirst&&en<=mLast)periods.push({st,en});
+    }else if(st<=mLast){ // gajian terakhir → periode berjalan, ditutup di akhir bulan tampilan
+      periods.push({st,en:new Date(mLast)});
+    }
+  }
   const pad2=n=>String(n).padStart(2,'0');
   const mS=d=>d.toLocaleDateString('id-ID',{month:'short'});
   periods.forEach(p=>{
@@ -767,6 +770,7 @@ function openDetail(){
   });
   const sK=periods.reduce((s,p)=>s+p.kerja,0),sL=periods.reduce((s,p)=>s+p.lembur,0),
         sG=periods.reduce((s,p)=>s+p.gaji,0),sO=periods.reduce((s,p)=>s+p.ot,0);
+  const perSum=periods.length>0; // ada periode yg berakhir di bulan ini → ringkasan dipecah per gajian
   xTblEnd=4+expRows.length;xPerSum=perSum;
   xAoa=[
     [title],
