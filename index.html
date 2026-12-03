@@ -258,7 +258,7 @@ input[type=text],input[type=date]{width:100%;padding:10px;border-radius:8px;bord
 <button id="det" style="white-space:nowrap;flex-shrink:0">📋 Detail</button>
 </div>
 <div class="cal" id="cal"></div>
-<p class="note">Ketuk tanggal untuk absen. Lembur dihitung dari jam pulang. Hari kerja bisa diatur di Pengaturan.</p>
+<p class="note">Ketuk tanggal untuk absen. Lembur dihitung dari jam pulang. Hari kerja kalender & pembagi gaji bisa diatur di Pengaturan.</p>
 </section><!-- /pg-gaji -->
 
 <!-- HALAMAN 2: MANAJEMEN KEUANGAN PRIBADI -->
@@ -316,10 +316,11 @@ input[type=text],input[type=date]{width:100%;padding:10px;border-radius:8px;bord
 <dialog id="st" tabindex="-1"><b>Pengaturan</b>
 <label>Gaji per bulan (Rp)</label><input type="number" id="sal" inputmode="numeric">
 <label>Jam kerja per hari</label><input type="number" id="hrs" step="0.5" inputmode="decimal">
+<label>Hari kerja per bulan (pembagi gaji, tetap)</label><input type="number" id="hkn" min="1" max="31" step="1" inputmode="numeric">
 <label>Pengali lembur (1, 1.5, 2, bebas)</label><input type="number" id="mul" step="0.1" inputmode="decimal">
 <div class="t2"><div><label>Jam masuk default</label><button class="tb" id="sin"></button></div><div><label>Jam pulang default</label><button class="tb" id="sout"></button></div></div>
 <button class="nm" id="abr">Atur istirahat</button>
-<label>Hari kerja (centang = hari kerja)</label>
+<label>Hari kerja kalender (tampilan saja, tidak mempengaruhi gaji)</label>
 <div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px">
 <label class="chk"><input type="checkbox" id="wd_1"> Senin</label>
 <label class="chk"><input type="checkbox" id="wd_2"> Selasa</label>
@@ -391,7 +392,7 @@ const sb=createClient(SURL,SKEY);
 const K='gaji-state-v1';
 const DB=()=>{const b={};for(let d=1;d<=6;d++)b[d]=d==5?['11:30','13:00']:['12:00','13:00'];return b};
 const DBo=()=>{const b={};for(let d=1;d<=6;d++)b[d]=d==5?['17:30','18:30']:['17:00','18:00'];return b};
-let S={salary:3500000,hours:8,mult:1.5,hol:[],ot:{},att:{},tm:{},lv:{},paid:{sakit:true,izin:false,cuti:true,alpa:false},dIn:'08:00',dOut:'17:00',brk:DB(),brkOt:DBo(),wdays:[1,2,3,4,5,6],holMap:{},paydayMap:{}};
+let S={salary:3500000,hours:8,mult:1.5,hol:[],ot:{},att:{},tm:{},lv:{},paid:{sakit:true,izin:false,cuti:true,alpa:false},dIn:'08:00',dOut:'17:00',brk:DB(),brkOt:DBo(),wdays:[1,2,3,4,5,6],hk:26,holMap:{},paydayMap:{}};
 let syncTimer=null;
 
 function applyState(data){
@@ -401,6 +402,7 @@ function applyState(data){
   if(!S.brkOt)S.brkOt=DBo();
   for(let d=1;d<=6;d++)if(!S.brkOt[d]||(!S.brkOt[d][0]&&!S.brkOt[d][1]))S.brkOt[d]=DBo()[d];
   if(!S.wdays)S.wdays=[1,2,3,4,5,6];
+  if(!(+S.hk>0))S.hk=26;
   if(!S.holMap)S.holMap={};
   if(!S.paydayMap)S.paydayMap={};if(S.paydays)delete S.paydays;
   /* manajemen keuangan pribadi */
@@ -465,35 +467,67 @@ const key=(y,m,d)=>`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'
 let cur=new Date();cur.setDate(1);
 const isOff=(y,m,d)=>!S.wdays.includes(new Date(y,m,d).getDay())||!!S.holMap[key(y,m,d)];
 
+/* gaji 1 hari: hadir = jam efektif (maks jam kerja) × tarif jam + lembur; sakit/izin/cuti dibayar = gaji per hari */
+function dayPay(y,m,d,perDay,perHour,otHour){
+  const k=key(y,m,d);
+  if(S.att[k]){const tmA=S.tm[k];
+    if(tmA&&tmA[0]&&!tmA[1])return 0; // pulang belum diisi → gaji belum dihitung
+    const H=dayHrs(y,m,d);return (H?Math.min(H.net,S.hours):S.hours)*perHour+(+S.ot[k]||0)*otHour;}
+  if(S.lv[k]&&S.paid[S.lv[k]])return perDay;
+  return 0;
+}
+/* gaji sementara = periode gajian yang sedang berjalan (gajian terakhir s/d sehari sebelum gajian berikutnya).
+   Khusus Hari H (hari ini = tanggal gajian): tampil 2 periode → yang baru selesai (diterima hari ini) + periode baru. */
+function periodPay(c){
+  const mF=new Date(c.y,c.m,1),mL=new Date(c.y,c.m,c.n),t0=new Date();
+  const today=new Date(t0.getFullYear(),t0.getMonth(),t0.getDate());
+  let ref=today;
+  if(ref<mF)ref=mF;if(ref>mL)ref=mL; // bulan lain: acuan = tanggal terdekat di bulan yang ditampilkan
+  const pays=Object.keys(S.paydayMap||{}).map(pk=>{const q=pk.split('-').map(Number);return new Date(q[0],q[1]-1,q[2]);}).sort((a,b)=>a-b);
+  const st=pays.filter(p=>p<=ref).pop();
+  if(!st)return[{pay:c.pay,label:'',kind:'cur'}]; // belum ada gajian ditandai → total bulan kalender
+  const ms=d=>d.toLocaleDateString('id-ID',{month:'short'}),p2=n=>String(n).padStart(2,'0');
+  const sum=(a,b,kind)=>{
+    let pay=0;
+    for(const t=new Date(a);t<=b;t.setDate(t.getDate()+1))pay+=dayPay(t.getFullYear(),t.getMonth(),t.getDate(),c.perDay,c.perHour,c.otHour);
+    return{pay,kind,label:`${p2(a.getDate())} ${ms(a)}–${p2(b.getDate())} ${ms(b)}`};
+  };
+  const nx=pays.find(p=>p>ref);
+  const en=nx?new Date(nx.getFullYear(),nx.getMonth(),nx.getDate()-1):mL;
+  const out=[];
+  if(+ref===+today&&+st===+today){ // Hari H
+    const prev=pays.filter(p=>p<today).pop();
+    if(prev)out.push(sum(prev,new Date(today.getFullYear(),today.getMonth(),today.getDate()-1),'done'));
+  }
+  out.push(sum(st,en,'cur'));
+  return out;
+}
 function calc(dt=cur){ // dt = bulan yg dihitung (default: bulan tampilan; modal detail pakai bulan hasil geser)
   const y=dt.getFullYear(),m=dt.getMonth(),n=new Date(y,m+1,0).getDate();
   let wd=0,hd=0,pl=0,oh=0;const lc={sakit:0,izin:0,cuti:0,alpa:0};
   for(let d=1;d<=n;d++){const k=key(y,m,d);oh+=+S.ot[k]||0;
     if(isOff(y,m,d)){if(S.att[k])hd++;continue;}wd++;
     if(S.att[k])hd++;else if(S.lv[k]){lc[S.lv[k]]=(lc[S.lv[k]]||0)+1;if(S.paid[S.lv[k]])pl++}}
-  const perDay=wd?S.salary/wd:0,perHour=perDay/S.hours,otHour=perHour*S.mult;
+  const hk=+S.hk>0?+S.hk:26;
+  const perDay=S.salary/hk,perHour=perDay/S.hours,otHour=perHour*S.mult;
   // gaji: hari hadir dibayar sesuai jam efektif — keterlambatan/pulang cepat tidak dibayar penuh
   let pay=0;
-  for(let d=1;d<=n;d++){const k=key(y,m,d);
-    if(S.att[k]){const tmA=S.tm[k];
-      if(tmA&&tmA[0]&&!tmA[1])continue; // pulang belum diisi → gaji belum dihitung
-      const H=dayHrs(y,m,d);pay+=(H?Math.min(H.net,S.hours):S.hours)*perHour+(+S.ot[k]||0)*otHour;continue}
-    if(S.lv[k]&&S.paid[S.lv[k]])pay+=perDay;
-  }
-  return{y,m,n,wd,hd,pd:hd+pl,lc,perDay,perHour,otHour,oh,otPay:oh*otHour,pay};
+  for(let d=1;d<=n;d++)pay+=dayPay(y,m,d,perDay,perHour,otHour);
+  return{y,m,n,wd,hk,hd,pd:hd+pl,lc,perDay,perHour,otHour,oh,otPay:oh*otHour,pay};
 }
 function render(){
-  const c=calc();
+  const c=calc(),pps=periodPay(c);
   $('ttl').textContent=cur.toLocaleDateString('id-ID',{month:'long',year:'numeric'});
   $('sum').innerHTML=`
-  <div class="card"><small>Hari kerja bulan ini</small><b>${c.wd} hari</b></div>
+  <div class="card"><small>Hari kerja aktual</small><b>${c.wd} hari</b></div>
+  <div class="card"><small>Hari kerja (hitungan gaji)</small><b>${c.hk} hari</b></div>
   <div class="card"><small>Hadir bulan ini</small><b>${c.hd} / ${c.wd} hari</b></div>
   <div class="card"><small>Per hari</small><b>${rp(c.perDay)}</b></div>
   <div class="card"><small>Per jam (${S.hours} jam/hari)</small><b>${rp(c.perHour)}</b></div>
   <div class="card"><small>Lembur per jam (${S.mult}x)</small><b>${rp(c.otHour)}</b></div>
   <div class="card"><small>Lembur (${+c.oh.toFixed(2)} jam)</small><b>${rp(c.otPay)}</b></div>
   <div class="card"><small>Tidak masuk</small><b>Sakit ${c.lc.sakit} · Izin ${c.lc.izin} · Cuti ${c.lc.cuti} · Alpa ${c.lc.alpa}</b></div>
-  <div class="card tot"><small>Gaji sementara</small><b>${rp(c.pay)}</b></div>
+  ${pps.map(q=>`<div class="card tot${pps.length>1?'':' w'}"><small>${q.kind==='done'?'Gaji diterima hari ini':'Gaji sementara'}${q.label?' ('+q.label+')':''}</small><b>${rp(q.pay)}</b></div>`).join('')}
   `;
   let h=['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(x=>`<div class="dh">${x}</div>`).join('');
   const lead=(new Date(c.y,c.m,1).getDay()+6)%7;
@@ -678,10 +712,23 @@ function openDetail(){
   const y=c.y,m=c.m;
   const title='Detail Kehadiran – '+dt.toLocaleDateString('id-ID',{month:'long',year:'numeric'});
   $('dtl-ttl').textContent=title;
-  $('dtl-info').innerHTML=`<span>Gaji pokok <b style="color:var(--tx)">${rp(S.salary)}</b></span><span>Per jam <b style="color:var(--tx)">${rp(c.perHour)}</b></span><span>Total hari kerja <b style="color:var(--tx)">${c.wd} hari</b></span>`;
+  $('dtl-info').innerHTML=`<span>Gaji pokok <b style="color:var(--tx)">${rp(S.salary)}</b></span><span>Per jam <b style="color:var(--tx)">${rp(c.perHour)}</b></span><span>Hari kerja aktual <b style="color:var(--tx)">${c.wd} hari</b></span><span>Hari kerja gaji <b style="color:var(--tx)">${c.hk} hari</b></span>`;
   const DN2=['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
   const expRows=[];
   let rows='',totalKerja=0,totalLembur=0,totalNominal=0,runTotal=0,totalGaji=0,totalOt=0;
+  const dayStat=(yy,mm,dd)=>{
+    const kk=key(yy,mm,dd),HH=S.att[kk]?dayHrs(yy,mm,dd):null;
+    const kerja=HH?HH.net:0,lembur=HH?HH.lem:0;
+    let otPay=0,gaji=0;
+    if(S.att[kk]){otPay=(+S.ot[kk]||0)*c.otHour;gaji=(HH?Math.min(kerja,S.hours):S.hours)*c.perHour;}
+    else if(S.lv[kk]&&S.paid[S.lv[kk]])gaji=c.perDay;
+    return{kerja,lembur,gaji,ot:otPay};
+  };
+  const pays=Object.keys(S.paydayMap||{}).map(pk=>{const q=pk.split('-').map(Number);return new Date(q[0],q[1]-1,q[2]);}).sort((a,b)=>a-b);
+  /* kumulatif lintas bulan: mulai dari gajian terakhir SEBELUM tgl 1 bulan ini,
+     jadi mis. gajian tgl 30 → tgl 30–31 bulan lalu ikut terhitung di kumulatif bulan ini */
+  {const m1=new Date(y,m,1),lp=pays.filter(q=>q<m1).pop();
+   if(lp){for(const t=new Date(lp);t<m1;t.setDate(t.getDate()+1)){const q=dayStat(t.getFullYear(),t.getMonth(),t.getDate());runTotal+=q.gaji+q.ot;}}}
   /* tanggal H-1 (sehari sebelum tiap gajian) → penanda baris puncak periode di tabel */
   const markSet=new Set(Object.keys(S.paydayMap||{}).map(pk=>{const[py,pm,pdd]=pk.split('-').map(Number);const p=new Date(py,pm-1,pdd-1);return key(p.getFullYear(),p.getMonth(),p.getDate());}));
   for(let d=1;d<=c.n;d++){
@@ -731,14 +778,6 @@ function openDetail(){
      periode = [tgl gajian .. sehari sebelum gajian berikutnya]; KARTU ditampilkan di bulan tempat
      periode BERAKHIR — sisa akhir bulan (mis. tgl 31) ikut dihitung ke bulan depan.
      Contoh: gajian 31 Jan & 15 Feb → kartu "31 Jan–14 Feb" muncul di bulan Februari. */
-  const dayStat=(yy,mm,dd)=>{
-    const kk=key(yy,mm,dd),HH=S.att[kk]?dayHrs(yy,mm,dd):null;
-    const kerja=HH?HH.net:0,lembur=HH?HH.lem:0;
-    let otPay=0,gaji=0;
-    if(S.att[kk]){otPay=(+S.ot[kk]||0)*c.otHour;gaji=(HH?Math.min(kerja,S.hours):S.hours)*c.perHour;}
-    else if(S.lv[kk]&&S.paid[S.lv[kk]])gaji=c.perDay;
-    return{kerja,lembur,gaji,ot:otPay};
-  };
   const sumRange=(a,b)=>{
     const r={kerja:0,lembur:0,gaji:0,ot:0};
     for(let t=new Date(a.getFullYear(),a.getMonth(),a.getDate());t<=b;t.setDate(t.getDate()+1)){
@@ -747,7 +786,6 @@ function openDetail(){
     }
     return r;
   };
-  const pays=Object.keys(S.paydayMap||{}).map(pk=>{const q=pk.split('-').map(Number);return new Date(q[0],q[1]-1,q[2]);}).sort((a,b)=>a-b);
   const mFirst=new Date(y,m,1),mLast=new Date(y,m,c.n);
   const periods=[];
   for(let i=0;i<pays.length;i++){
@@ -774,7 +812,7 @@ function openDetail(){
   xTblEnd=4+expRows.length;xPerSum=perSum;
   xAoa=[
     [title],
-    ['Gaji pokok',Math.round(S.salary),'Per jam',Math.round(c.perHour),'Total hari kerja',c.wd],
+    ['Gaji pokok',Math.round(S.salary),'Per jam',Math.round(c.perHour),'Hari kerja aktual',c.wd,'Hari kerja gaji',c.hk],
     [],
     ['Tgl','Status','Masuk','Pulang','Non-lembur (jam)','Lembur (jam)','Non-lembur (Rp)','Lembur (Rp)','Total (Rp)'],
     ...expRows,
@@ -877,7 +915,7 @@ $('dtl-x').onclick=async()=>{
     ws.mergeCells(1,1,1,col);
     ws.getCell(1,1).font={bold:true,size:12};
     // baris info: label ditebalkan, angka diformat
-    ['A2','C2','E2'].forEach(a=>ws.getCell(a).font={bold:true});
+    ['A2','C2','E2','G2'].forEach(a=>ws.getCell(a).font={bold:true});
     ws.getCell('B2').numFmt='#,##0';
     ws.getCell('D2').numFmt='#,##0';
     // header tabel (baris 4): tebal, abu-abu, rata tengah, bergaris
@@ -1021,12 +1059,12 @@ $('hl-add').onclick=()=>{
 };
 $('hl-c').onclick=()=>{hlEditKey=null;$('hl').close()};
 $('hl-dt').onclick=()=>{try{$('hl-dt').showPicker();}catch(e){}};
-$('set').onclick=()=>{$('sal').value=S.salary;$('hrs').value=S.hours;$('mul').value=S.mult;
+$('set').onclick=()=>{$('sal').value=S.salary;$('hrs').value=S.hours;$('hkn').value=S.hk;$('mul').value=S.mult;
   setT('sin',S.dIn);setT('sout',S.dOut);
   [0,1,2,3,4,5,6].forEach(d=>$('wd_'+d).checked=S.wdays.includes(d));
   ['sakit','izin','cuti'].forEach(k=>$('pd_'+k).checked=!!S.paid[k]);openDlg($('st'))};
 $('sc').onclick=()=>$('st').close();
-$('ssv').onclick=()=>{S.salary=+$('sal').value||S.salary;S.hours=+$('hrs').value||S.hours;S.mult=+$('mul').value||S.mult;
+$('ssv').onclick=()=>{S.salary=+$('sal').value||S.salary;S.hours=+$('hrs').value||S.hours;S.hk=Math.round(+$('hkn').value)||S.hk;S.mult=+$('mul').value||S.mult;
   S.dIn=T.sin||S.dIn;S.dOut=T.sout||S.dOut;
   S.wdays=[0,1,2,3,4,5,6].filter(d=>$('wd_'+d).checked);
   if(!S.wdays.length)S.wdays=[1,2,3,4,5];
